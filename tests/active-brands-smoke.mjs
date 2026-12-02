@@ -40,7 +40,7 @@ for (const brand of ['daznEs', 'daznDe', 'daznUk']) {
   assert.ok(app.includes('riskClassCell(row.' + brand + ')'), 'Each brand uses a bounded result cell');
 }
 assert.match(css, /td\.risk-class-cell\s*\{[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
-assert.match(app, /row\.daznEs, row\.daznDe, row\.daznUk, row\.basis/, 'Exports retain full risk classes and basis');
+assert.equal((app.match(/r\.daznEs\s*,\s*r\.daznDe\s*,\s*r\.daznUk\s*,\s*r\.basis/g) || []).length, 2, 'Copy and CSV retain full risk classes and basis');
 const pipeline = readFileSync(new URL('../functions/api/analyze-core.js', import.meta.url), 'utf8');
 assert.match(app, /DAZN ES/);
 assert.match(app, /DAZN DE/);
