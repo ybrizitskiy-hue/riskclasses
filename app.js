@@ -277,6 +277,12 @@ document.addEventListener('keydown', (event) => {
 document.addEventListener('scroll', hideBasis, true);
 window.addEventListener('resize', hideBasis);
 
+function riskClassCell(value) {
+  const full = String(value || '').trim();
+  const label = /^manual check\s*\/\s*missing rule$/i.test(full) ? 'Unassigned' : full || '—';
+  return `<td class="risk-class-cell" title="${escapeHtml(full)}">${escapeHtml(label)}</td>`;
+}
+
 function renderResults(payload) {
   hideBasis();
   state.results = (payload.rows || []).map(normalizeResultRow);
@@ -290,9 +296,9 @@ function renderResults(payload) {
       <td>${escapeHtml(row.sport)}</td>
       <td>${escapeHtml(row.competition)}</td>
       <td>${escapeHtml(row.competitionId)}</td>
-      <td>${escapeHtml(row.daznEs)}</td>
-      <td>${escapeHtml(row.daznDe)}</td>
-      <td>${escapeHtml(row.daznUk)}</td>
+      ${riskClassCell(row.daznEs)}
+      ${riskClassCell(row.daznDe)}
+      ${riskClassCell(row.daznUk)}
       <td>${row.basis ? `<button type="button" class="basis-trigger" data-basis="${escapeHtml(row.basis)}" aria-label="Basis for ${escapeHtml(row.competition)}">Why?</button>` : '—'}</td>
       <td><span class="confidence-pill ${confClass}">${escapeHtml(row.confidence)}</span></td>
       <td>${sourceChips(row.sources)}</td>
