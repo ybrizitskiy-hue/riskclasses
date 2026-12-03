@@ -333,10 +333,11 @@ const golfRequests = [];
 try {
   globalThis.fetch = async (target, options) => {
     assertLive.equal(target, 'https://api.tavily.com/search', 'Golf lookup must bypass model-native search');
+    assertLive.equal(options.redirect, 'manual', 'Pages must explicitly reject Tavily redirects on its current runtime');
     const { query, include_domains } = JSON.parse(options.body);
     assertLive.ok(include_domains.includes('europeantour.com'));
     golfRequests.push(query);
-    if (query.includes('network invitational')) return new Response(null, { status: 503 });
+    if (query.includes('network invitational')) return Response.redirect('https://example.test/');
     const results = [
       { url: dubai, title: 'Hero Dubai Desert Classic 2026' },
       { url: panama, title: 'The Panama Championship 2026' },
