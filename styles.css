@@ -153,6 +153,8 @@ td:nth-child(10) { width: 105px; }
 .manual-pill.yes { color: var(--medium); background: rgba(245,189,79,.075); }
 .source-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .source-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; color: #98a5b7; background: rgba(255,255,255,.02); font-size: 10px; }
+a.source-chip { text-decoration: underline; }
+a.source-chip:focus-visible { outline: 2px solid #a0bdff; outline-offset: 2px; }
 .warnings { margin-top: 15px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(245,189,79,.18); background: rgba(245,189,79,.055); color: #d8b66e; font-size: 12px; line-height: 1.5; }
 .hidden { display: none !important; }
 footer { display: flex; justify-content: space-between; gap: 18px; padding: 22px 4px 0; color: #505b6a; font-size: 10px; }
