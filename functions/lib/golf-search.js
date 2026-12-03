@@ -73,9 +73,9 @@ function verifiedSource(result, event) {
 async function searchEvent(key, event, signal) {
   const timeout = AbortSignal.timeout(6000);
   try {
-    const response = await fetch(SEARCH_URL, {
+    const response = await globalThis.fetch(SEARCH_URL, {
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: '"' + event.name + '"' + (event.year ? ' ' + event.year : '') + ' golf tournament schedule',
