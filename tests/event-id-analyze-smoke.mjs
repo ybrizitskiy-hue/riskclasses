@@ -315,3 +315,78 @@ try {
 } finally {
   globalThis.setTimeout = savedSetTimeout;
 }
+
+
+const golfRules = [
+  { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },
+  { id: 'golf-korn-ferry-lpga', sport: 'Golf', match: { any: ['Korn Ferry', 'LPGA'] }, global: 'RC C', basis: 'Korn Ferry / LPGA' },
+  { id: 'golf-pga-dp-liv', sport: 'Golf', match: { any: ['PGA Tour', 'DP World Tour', 'LIV Golf'] }, global: 'RC B', basis: 'Top tours' },
+  { id: 'golf-all-others', sport: 'Golf', match: { any: ['.*'] }, global: 'RC C', basis: 'Other tours' },
+];
+const golfBundle = { ...bundle, deterministicRules: { engineVersion: 3, rules: [...bundle.deterministicRules.rules, ...golfRules.map(rule => ({ ...rule, daznEs: '', daznDe: '', daznUk: '' }))] } };
+const golfEnv = { ...env, RISK_RULES: { get: async key => key === 'custom-gpt-v2' ? JSON.stringify(golfBundle) : null } };
+const dubai = 'https://www.europeantour.com/dpworld-tour/hero-dubai-desert-classic-2026/';
+const panama = 'https://www.pgatour.com/korn-ferry-tour/tournaments/2026/the-panama-championship/H2026084';
+const hotelPlanner = 'https://www.europeantour.com/hotelplanner-tour/other-open-2026/';
+const schedule = 'https://www.europeantour.com/dpworld-tour/schedule/2026/';
+const golfRequests = [];
+try {
+  globalThis.fetch = async (target, options) => {
+    assertLive.equal(target, 'https://api.tavily.com/search', 'Golf lookup must bypass model-native search');
+    const { query, include_domains } = JSON.parse(options.body);
+    assertLive.ok(include_domains.includes('europeantour.com'));
+    golfRequests.push(query);
+    if (query.includes('network invitational')) return new Response(null, { status: 503 });
+    const results = [
+      { url: dubai, title: 'Hero Dubai Desert Classic 2026' },
+      { url: panama, title: 'The Panama Championship 2026' },
+      { url: hotelPlanner, title: 'Other Open 2026' },
+      { url: schedule, title: '2026 Schedule', content: 'Scheduled Championship\nUnrelated Open Qualifying' },
+      { url: 'https://pgatour.com.invalid/tournaments/2026/unknown-open/R2026012', title: 'Unknown Open' },
+      { url: 'https://www.pgatour.com/tournaments/2026/unknown-open/H2026012', title: 'Unknown Open' },
+      { url: 'https://www.europeantour.com/dpworld-tour/unknown-open-womens-2026/', title: 'Unknown Open Women' },
+      { url: 'https://www.europeantour.com/hotelplanner-tour/hero-dubai-desert-classic-2025/', title: 'Hero Dubai Desert Classic 2025' },
+    ];
+    return Response.json({ results });
+  };
+  const names = [
+    'Hero Dubai Desert Classic 2026 - Round 1',
+    '2026 Hero Dubai Desert Classic - Round 3',
+    'The Panama Championship 2026',
+    'Other Open 2026',
+    'Scheduled Championship 2026',
+    'Unknown Open 2026',
+    'Unrelated Open 2026',
+    'Network Invitational',
+    'Hero Dubai Desert Classic 2027',
+    'Hero Dubai Desert Classic',
+    'The Masters',
+    'PGA Tour - Other Invitational',
+  ];
+  const payload = names.map(name => ['Golf', name].join('\t')).join('\n');
+  const response = await onRequestPost({
+    env: golfEnv,
+    request: new Request('https://example.test/api/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'text', text: payload, routingMode: 'economy' }),
+    }),
+  });
+  assertLive.equal(response.status, 200);
+  const result = await response.json();
+  assertLive.deepEqual(result.rows.map(row => row.competition), names);
+  assertLive.equal(golfRequests.length, 9);
+  assertLive.equal(result.telemetry.webSearchCalls, 9);
+  const expected = ['RC B', 'RC B', 'RC C', 'RC C', 'RC B', '', '', '', '', '', 'RC A', 'RC B'];
+  result.rows.forEach((row, index) => {
+    const assigned = expected[index] || 'Manual check / missing rule';
+    assertLive.deepEqual([row.daznEs, row.daznDe, row.daznUk], [assigned, assigned, assigned]);
+    assertLive.equal(row.manualCheck, !expected[index]);
+  });
+  assertLive.deepEqual(result.rows.slice(0, 5).map(row => row.sources[0]), [dubai, dubai, panama, hotelPlanner, schedule]);
+  assertLive.match(result.rows[7].basis, /unavailable/);
+  assertLive.match(result.rows[9].basis, /different risk classes/);
+  assertLive.equal(result.rows[9].sources.length, 2);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Official golf schedule analysis tests passed.');

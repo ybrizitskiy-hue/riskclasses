@@ -206,7 +206,14 @@ function normalizeResultRow(row) {
 function sourceChips(sources) {
   const items = Array.isArray(sources) ? sources : [sources].filter(Boolean);
   if (!items.length) return '<span class="source-chip">—</span>';
-  return `<div class="source-list">${items.map((source) => `<span class="source-chip" title="${escapeHtml(source)}">${escapeHtml(source)}</span>`).join('')}</div>`;
+  const chips = items.map(source => {
+    const label = escapeHtml(source);
+    if (/^https:\/\/[^\s]+$/i.test(source)) {
+      return `<a class="source-chip" href="${label}" title="${label}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+    return `<span class="source-chip" title="${label}">${label}</span>`;
+  });
+  return `<div class="source-list">${chips.join('')}</div>`;
 }
 
 let basisPopup;

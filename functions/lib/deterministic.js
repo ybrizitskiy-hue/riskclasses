@@ -14,13 +14,13 @@ export function buildRuntimeIndex(source = '') {
   };
 }
 
-export function classifyDeterministic(row, index) {
+export function classifyDeterministic(row, index, matchCompetition = row?.competition) {
   const sportRaw = String(row?.sport || '').trim();
   const competitionRaw = String(row?.competition || '').trim();
   if (!sportRaw || !competitionRaw) return null;
 
   const sport = normalize(sportRaw);
-  const competition = normalize(competitionRaw);
+  const competition = normalize(matchCompetition);
   const competitionId = normalizeCompetitionId(
     row?.competitionId ?? row?.eventId ?? row?.competitionID ?? row?.eventID ?? '',
   );
@@ -29,17 +29,19 @@ export function classifyDeterministic(row, index) {
   if (!index?.compiledRules?.length) return null;
 
   let result = null;
+  let matchedRuleId;
   for (const compiled of index?.compiledRules || []) {
       if (compiled.sport !== sport) continue;
       if (compiled.providers.length && !compiled.providers.includes(dataProvider)) continue;
       if (!matches(compiled, competition, dataProvider, competitionId)) continue;
       result = confirmed(compiled);
+      matchedRuleId = compiled.id;
       break;
     }
 
   if (!result) return null;
   result = applyTransforms(result, { ...row, sport: sportRaw, competition: competitionRaw, dataProvider: inferredProvider }, index?.compiledTransforms || []);
-  return { ...result, sport: sportRaw, competition: competitionRaw, route: 'deterministic' };
+  return { ...result, sport: sportRaw, competition: competitionRaw, route: 'deterministic', matchedRuleId };
 }
 
 function compileRules(rules) {

@@ -1,5 +1,6 @@
 import { collectEsportsEvidence, isEsportsSport, usesExternalSearch } from '../lib/liquipedia-search.js';
 import { buildRuntimeIndex, classifyDeterministic } from '../lib/deterministic.js';
+import { collectGolfEvidence, GOLF_CATCH_ALL } from '../lib/golf-search.js';
 import { loadCurrentRulesBundle, validateRulesBundle } from '../lib/rules-bundle.js';
 import {
   getModeProfiles,
@@ -162,7 +163,12 @@ async function analyze(context, signal) {
 
   const runtimeIndex = buildRuntimeIndex(rulesPayload);
   const esports = rows.filter(row => isEsportsSport(row.sport));
-  const { evidence, searches } = await collectEsportsEvidence(context.env, esports, signal);
+  const matches = new Map(rows.map(row => [row.inputIndex, classifyDeterministic(row, runtimeIndex)]));
+  const golfLookups = rows.filter(row => matches.get(row.inputIndex)?.matchedRuleId === GOLF_CATCH_ALL);
+  const [{ evidence, searches }, golf] = await Promise.all([
+    collectEsportsEvidence(context.env, esports, signal),
+    collectGolfEvidence(context.env, golfLookups, signal),
+  ]);
   const esportsIndexes = new Set(esports.map(row => row.inputIndex));
   const evidenceByIndex = new Map(evidence.flatMap(group => group.inputIndexes.map(index => [index, group.sources])));
   const finalByIndex = new Map();
@@ -172,7 +178,10 @@ async function analyze(context, signal) {
   for (const row of rows) {
     const sources = evidenceByIndex.get(row.inputIndex);
     if (esportsIndexes.has(row.inputIndex) && !sources) continue;
-    const deterministic = classifyDeterministic(row, runtimeIndex);
+    let deterministic = matches.get(row.inputIndex);
+    if (deterministic?.matchedRuleId === GOLF_CATCH_ALL) {
+      deterministic = resolveGolfTour(row, deterministic, golf.evidence.get(row.inputIndex), runtimeIndex);
+    }
     if (deterministic) {
       const result = { ...deterministic, inputIndex: row.inputIndex };
       if (sources) result.sources = sources.map(source => source.url);
@@ -319,7 +328,7 @@ async function analyze(context, signal) {
     reasoningConfigVersion: reasoningConfig.version,
   });
 
-  telemetry.webSearchCalls += searches;
+  telemetry.webSearchCalls += searches + golf.searches;
   return json({
     rows: finalRows,
     warnings,
@@ -470,6 +479,35 @@ The deterministic engine already evaluated every managed rule against these rows
 The managed JSON above is the sole sportsbook rule authority. These rows were not resolved by deterministicRules.rules from that JSON, so classify them using the same managed instructions and knowledge. Application code does not supply provider-specific Tennis classes, SRL classes, round/stage exceptions, sport matrices, or other fallback RC mappings. Return only structured output. Keep inputIndex unchanged and preserve sport/competition text exactly. Competition ID is provider context only: IDs starting BG are Betgenius, IDs starting DB are Databet, and IDs starting U are Betradar. Always return the internal Global/base plus exactly three DAZN values: daznEs (DAZN ES), daznDe (DAZN DE), and daznUk (DAZN UK). Never return Quinnbet or another brand. DAZN DE follows Global unless a future approved rule explicitly overrides it. A blank or Same as Global brand value inherits the resolved Global value exactly; do not create a missing-rule warning solely because a brand override is absent. Only use Manual check / missing rule when neither managed Global nor a managed brand-specific value can be established. Follow every review label, Stage rule, confidence exception, operational exception, outright adjustment and brand mapping exactly as defined in the managed JSON. ${researchContract} Never invent brand overrides. Set needsEscalation=true only when material classification uncertainty remains after applying the managed JSON.`;
 }
 
+
+function resolveGolfTour(row, fallback, evidence, runtimeIndex) {
+  const candidates = (evidence?.sources || []).map(source => ({
+    source,
+    result: source.match ? classifyDeterministic(row, runtimeIndex, source.match) : fallback,
+  })).filter(({ source, result }) => result && (!source.match || result.matchedRuleId !== GOLF_CATCH_ALL));
+  const classes = new Set(candidates.map(({ result }) => JSON.stringify([result.global, result.daznEs, result.daznDe, result.daznUk])));
+  if (classes.size === 1) {
+    const { source, result } = candidates[0];
+    return { ...result, basis: `${source.name} verified on the official tour site. ${result.basis}`, sources: [source.url, ...result.sources] };
+  }
+
+  const reason = evidence?.unavailable ? 'Official golf schedule search was unavailable.'
+    : classes.size > 1 ? 'Official sources list this tournament on tours with different risk classes.'
+    : 'Official golf schedules did not verify an exact tournament match.';
+  return {
+    ...fallback,
+    global: '',
+    daznEs: 'Manual check / missing rule',
+    daznDe: 'Manual check / missing rule',
+    daznUk: 'Manual check / missing rule',
+    basis: reason,
+    confidence: 'Low',
+    sources: [...new Set(candidates.map(({ source }) => source.url))],
+    manualCheck: true,
+    manualCheckType: 'Yes',
+    manualCheckReason: reason,
+  };
+}
 
 function stripInternal(row, input, policies = []) {
   const final = enforceResultPolicy(row, input, policies);
