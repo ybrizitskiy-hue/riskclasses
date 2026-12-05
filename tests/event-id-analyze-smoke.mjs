@@ -317,6 +317,71 @@ try {
 }
 
 
+
+const qualifierBase = 'https://liquipedia.net/valorant/VCT/2027/Pacific/Kickoff/Indonesia';
+const closedTitle = 'VCT 2027: Pacific Kickoff: Indonesia Closed Qualifier';
+const openTitle = 'VCT 2027: Pacific Kickoff: Indonesia Open Qualifier';
+const openPage = { url: qualifierBase + '/Open_Qualifier', title: openTitle + ' - Liquipedia VALORANT Wiki' };
+const closedPage = { url: qualifierBase, title: closedTitle + ' - Liquipedia VALORANT Wiki' };
+let qualifierReplies = [];
+const qualifierQueries = [];
+try {
+  globalThis.fetch = async (target, options) => {
+    assertLive.equal(target, 'https://api.tavily.com/search');
+    const body = JSON.parse(options.body);
+    assertLive.equal(body.max_results, 10);
+    assertLive.deepEqual(body.include_domains, ['liquipedia.net']);
+    qualifierQueries.push(body.query);
+    return Response.json({ results: qualifierReplies.shift() || [] });
+  };
+  const lookup = (competition) => collectEsportsEvidence(env, [{ sport: 'Valorant', competition, inputIndex: 9 }]);
+  qualifierReplies = [
+    [
+      { ...closedPage, content: openTitle + '\nLiquipedia Tier: B-Tier' },
+      { title: openTitle, url: 'https://liquipedia.net/counterstrike/Wrong_Wiki', content: 'Liquipedia Tier: S-Tier' },
+      { title: 'VCT 2027: Pacific Kickoff', url: qualifierBase.replace('/Indonesia', ''), content: openTitle + '\nLiquipedia Tier: S-Tier' },
+    ],
+    [{ ...openPage, content: 'Open Qualifier overview without tier information.' }],
+    [{ ...openPage, content: 'Liquipedia Tier:\nQualifier (B-Tier)' }],
+  ];
+  let match = await lookup(openTitle);
+  assertLive.equal(match.searches, 3);
+  assertLive.equal(qualifierQueries[0], '"' + openTitle + '" site:liquipedia.net/valorant');
+  assertLive.deepEqual(match.evidence[0].inputIndexes, [9]);
+  assertLive.deepEqual(match.evidence[0].sources.map(({ url, tierEvidence }) => ({ url, tierEvidence })), [
+    { url: openPage.url, tierEvidence: { tier: 'B-Tier', kind: 'qualifier' } },
+  ]);
+
+  qualifierReplies = [[{ ...closedPage, content: 'Liquipedia Tier: B-Tier' }]];
+  match = await lookup(closedTitle);
+  assertLive.equal(match.searches, 1);
+  assertLive.equal(match.evidence[0].sources[0].url, closedPage.url);
+
+  qualifierReplies = [[
+    { ...openPage, title: openTitle.replace('Indonesia', 'Vietnam'), content: 'Liquipedia Tier: B-Tier' },
+    { ...openPage, title: openTitle.replace('2027', '2026'), content: 'Liquipedia Tier: B-Tier' },
+    { ...openPage, title: openTitle + ' 2', content: 'Liquipedia Tier: B-Tier' },
+  ]];
+  match = await lookup(openTitle);
+  assertLive.equal(match.evidence.length, 0);
+
+  const turkeyTitle = 'VCT 2027: EMEA Kickoff: Türkiye - Qualifier Playoffs';
+  const turkeyUrl = 'https://liquipedia.net/valorant/VCT/2027/EMEA/Kickoff/T%C3%BCrkiye';
+  qualifierReplies = [[{ title: turkeyTitle.replace('Qualifier Playoffs', 'Qualifiers Playoffs'), url: turkeyUrl, content: 'Liquipedia Tier:\nA-Tier' }]];
+  match = await lookup(turkeyTitle.replace('Türkiye', 'Turkiye'));
+  assertLive.equal(match.searches, 1);
+  assertLive.equal(match.evidence[0].sources[0].url, turkeyUrl);
+
+  qualifierReplies = [[{ ...closedPage, content: 'Event overview without tier information.' }]];
+  match = await lookup(closedTitle);
+  assertLive.equal(match.searches, 3);
+  assertLive.equal(match.evidence[0].sources[0].url, closedPage.url);
+  assertLive.equal(match.evidence[0].sources[0].tierEvidence, undefined);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Valorant qualifier page and tier matching passed.');
+
 const golfRules = [
   { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },
   { id: 'golf-korn-ferry-lpga', sport: 'Golf', match: { any: ['Korn Ferry', 'LPGA'] }, global: 'RC C', basis: 'Korn Ferry / LPGA' },

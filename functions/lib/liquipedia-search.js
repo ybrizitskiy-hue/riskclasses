@@ -8,7 +8,7 @@ export function usesExternalSearch(profile) {
     && profile.webSearchMode === 'native';
 }
 
-export async function searchLiquipedia(env, query, signal) {
+export async function searchLiquipedia(env, query, signal, maxResults = 5) {
   const key = String(env?.TAVILY_API_KEY || '').trim();
   if (!key) return { sources: [], error: 'TAVILY_API_KEY is not configured.' };
   const deadline = AbortSignal.timeout(5000);
@@ -24,14 +24,14 @@ export async function searchLiquipedia(env, query, signal) {
         include_domains: ['liquipedia.net'],
         include_domains_mode: 'restrict',
         auto_parameters: false,
-        max_results: 5,
+        max_results: maxResults,
       }),
     });
     if (!response.ok) return { sources: [], error: `Liquipedia search returned HTTP ${response.status}.` };
     const data = await response.json().catch(() => null);
     if (!Array.isArray(data?.results)) return { sources: [], error: 'Tavily returned an invalid search response.' };
     const sources = [];
-    for (const item of data.results.slice(0, 5)) {
+    for (const item of data.results.slice(0, maxResults)) {
       let url;
       try { url = new URL(item?.url); } catch { continue; }
       if (url.origin !== 'https://liquipedia.net' || url.username || url.password || url.pathname === '/') continue;
@@ -95,7 +95,30 @@ function canonicalSearchQuery(sport, competition) {
   return null;
 }
 
-function searchQueries(sport, competition) {
+function valorantQualifierTitle(value) {
+  return value.split(/\s*[-–—|]\s*Liquipedia\b|\s+From Liquipedia\b/i)[0]
+    .normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/\bqualifiers\b/g, 'qualifier').match(/[a-z0-9]+/g)?.join(' ') || '';
+}
+
+function valorantQualifierSources(sources, competition) {
+  const title = valorantQualifierTitle(competition);
+  return sources.filter(source => new URL(source.url).pathname.startsWith('/valorant/')
+    && valorantQualifierTitle(source.title) === title).map(source => {
+    const tier = source.snippet.match(/\bLiquipedia\s+Tier\s*:\s*(?:Qualifier\s*\(\s*)?([SABCD])[- ]Tier\b/i)?.[1];
+    return tier ? { ...source, tierEvidence: { tier: tier.toUpperCase() + '-Tier', kind: 'qualifier' } } : source;
+  });
+}
+
+function searchQueries(sport, competition, valorantQualifier) {
+  if (valorantQualifier) {
+    const phrase = competition.replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
+    return [
+      '"' + phrase + '" site:liquipedia.net/valorant',
+      valorantQualifierTitle(competition) + ' site:liquipedia.net/valorant',
+      competition + ' Valorant Liquipedia tournament tier',
+    ];
+  }
   const canonical = canonicalSearchQuery(sport, competition);
   return [...new Set([
     `${sport} ${competition} tournament tier`,
@@ -127,9 +150,10 @@ export async function collectEsportsEvidence(env, rows, signal) {
     const sport = String(row.sport || '').trim();
     const competition = String(row.competition || '').trim();
     if (!isEsportsSport(sport) || !competition) continue;
-    const queries = searchQueries(sport, competition);
+    const valorantQualifier = /^valorant$/i.test(sport) && /\bqualifiers?\b/i.test(competition);
+    const queries = searchQueries(sport, competition, valorantQualifier);
     const key = queries[0].toLowerCase().replace(/\s+/g, ' ');
-    if (!lookups.has(key)) lookups.set(key, { indexes: [], sport, competition, queries });
+    if (!lookups.has(key)) lookups.set(key, { indexes: [], sport, competition, queries, valorantQualifier });
     lookups.get(key).indexes.push(row.inputIndex);
   }
 
@@ -141,11 +165,18 @@ export async function collectEsportsEvidence(env, rows, signal) {
     signal?.throwIfAborted();
     const batch = pending.slice(offset, offset + parallelSearches);
     const results = await Promise.all(batch.map(async lookup => {
+      let titleMatches = [];
+      const counterStrike = COUNTER_STRIKE.test(lookup.sport);
       for (const query of lookup.queries) {
         signal?.throwIfAborted();
         searches += 1;
-        const result = await searchLiquipedia(env, query, signal);
-        const counterStrike = COUNTER_STRIKE.test(lookup.sport);
+        const result = await searchLiquipedia(env, query, signal, lookup.valorantQualifier ? 10 : 5);
+        if (lookup.valorantQualifier) {
+          const exact = valorantQualifierSources(result.sources, lookup.competition);
+          if (exact.some(source => source.tierEvidence)) return exact;
+          if (!titleMatches.length) titleMatches = exact;
+          continue;
+        }
         const exact = result.sources
           .filter(source => (!counterStrike || new URL(source.url).pathname.startsWith('/counterstrike/'))
             && sourceNamesTournament(source, lookup.competition))
@@ -155,7 +186,7 @@ export async function collectEsportsEvidence(env, rows, signal) {
           });
         if (exact.length) return exact;
       }
-      return [];
+      return titleMatches;
     }));
     for (const [index, sources] of results.entries()) {
       if (sources.length) evidence.push({ inputIndexes: batch[index].indexes, sources });
