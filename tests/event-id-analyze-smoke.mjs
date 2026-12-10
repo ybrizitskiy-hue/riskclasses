@@ -1,3 +1,4 @@
+import { defaultProviderConfig } from '../functions/lib/provider-config.js';
 import { strict as assertLive } from 'node:assert';
 import { buildDeveloperPrompt, onRequestPost } from '../functions/api/analyze-core.js';
 import { collectEsportsEvidence } from '../functions/lib/liquipedia-search.js';
@@ -49,7 +50,13 @@ let citation = url;
 let searchTitle = tournament;
 const env = {
   OPENAI_API_KEY: 'test-only-openai-key-placeholder', TAVILY_API_KEY: 'test-only-tavily-key-placeholder',
-  RISK_RULES: { get: async key => key === 'custom-gpt-v2' ? JSON.stringify(bundle) : null },
+  RISK_RULES: { get: async key => {
+    if (key === 'custom-gpt-v2') return JSON.stringify(bundle);
+    if (key !== 'ai-provider-config-v1') return null;
+    const config = defaultProviderConfig();
+    for (const profile of config.profiles) profile.capabilities.webSearch = false;
+    return JSON.stringify(config);
+  } },
 };
 const fetchBefore = globalThis.fetch;
 try {
@@ -540,6 +547,64 @@ try {
   globalThis.fetch = fetchBefore;
 }
 console.log('Valorant tier and event citation from exact statistics row passed.');
+
+
+try {
+  assertLive.equal(typeof defaultProviderConfig, 'function');
+  const nativeEnv = { ...env, RISK_RULES: { get: async key => key === 'custom-gpt-v2' ? JSON.stringify(bundle) : null } };
+  const statsUrl = 'https://liquipedia.net/valorant/Statistics/2026';
+  let lookupCalls = 0;
+  let classificationCalls = 0;
+  let returnSibling = false;
+  globalThis.fetch = async (target, options) => {
+    assertLive.notEqual(target, 'https://api.tavily.com/search', 'A provider with usable web search must bypass Tavily');
+    const body = JSON.parse(options.body);
+    if (body.text?.format?.name === 'liquipedia_tournament_evidence') {
+      lookupCalls += 1;
+      assertLive.deepEqual(body.tools[0].filters?.allowed_domains, ['liquipedia.net']);
+      assertLive.deepEqual(body.include, ['web_search_call.action.sources']);
+      const eventUrl = returnSibling ? siblingUrl : blenderUrl;
+      return Response.json({
+        output_text: JSON.stringify({ items: [{
+          inputIndex: 0, eventTitle: blender, eventUrl, sourceUrl: statsUrl, evidence: 'A-Tier | ' + blender,
+        }] }),
+        output: [{ type: 'web_search_call', status: 'completed', action: { sources: [{ url: eventUrl }, { url: statsUrl }] } }],
+      });
+    }
+    classificationCalls += 1;
+    assertLive.ok(options.body.includes('"tier"') || options.body.includes('\\"tier\\"'));
+    assertLive.ok(options.body.includes('A-Tier'));
+    assertLive.ok(options.body.includes(blenderUrl));
+    return Response.json({ output_text: JSON.stringify({ rows: [{
+      inputIndex: 0, sport: 'Valorant', competition: blender, global: 'RC D',
+      daznEs: 'RC D', daznDe: 'RC D', daznUk: 'RC D', basis: 'Verified A-Tier.',
+      confidence: 'High', sources: [statsUrl], manualCheck: false, manualCheckType: 'No',
+      manualCheckReason: '', needsEscalation: false, escalationReason: '',
+    }], warnings: [] }) });
+  };
+  const run = async () => {
+    const response = await onRequestPost({
+      env: nativeEnv, request: new Request('https://example.test/api/analyze', {
+        method: 'POST', body: JSON.stringify({ mode: 'text', routingMode: 'economy', text: blenderText }),
+      }),
+    });
+    assertLive.equal(response.status, 200);
+    return response.json();
+  };
+  let result = await run();
+  assertLive.equal(lookupCalls, 1);
+  assertLive.equal(classificationCalls, 1);
+  assertLive.deepEqual(result.rows[0].sources, [blenderUrl, statsUrl]);
+  assertLive.deepEqual([result.rows[0].daznEs, result.rows[0].daznDe, result.rows[0].daznUk], ['RC D', 'RC D', 'RC D']);
+  returnSibling = true;
+  result = await run();
+  assertLive.equal(lookupCalls, 2);
+  assertLive.equal(classificationCalls, 1);
+  assertLive.equal(result.rows[0].manualCheck, true);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Native search bypasses Tavily and verifies the exact Valorant phase.');
 
 const golfRules = [
   { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },

@@ -22,6 +22,7 @@ export async function callAiJson({
   schema,
   schemaName,
   useWeb = false,
+  allowedWebDomains = [],
   promptCacheKey = '',
   sessionId = '',
   signal,
@@ -41,7 +42,7 @@ export async function callAiJson({
     : input;
   const requestBody = profile.protocol === 'chat-completions'
     ? buildChatRequest({ profile, reasoning, input: effectiveInput, schema, schemaName, actualWeb })
-    : buildResponsesRequest({ profile, reasoning, input: effectiveInput, schema, schemaName, actualWeb, promptCacheKey });
+    : buildResponsesRequest({ profile, reasoning, input: effectiveInput, schema, schemaName, actualWeb, promptCacheKey, allowedWebDomains });
 
   const timeoutResult = (attempts) => ({
     ok: false,
@@ -255,7 +256,7 @@ function buildHeaders(env, config, profile, sessionId) {
   return headers;
 }
 
-function buildResponsesRequest({ profile, reasoning, input, schema, schemaName, actualWeb, promptCacheKey }) {
+function buildResponsesRequest({ profile, reasoning, input, schema, schemaName, actualWeb, promptCacheKey, allowedWebDomains }) {
   const requestInput = profile.capabilities?.jsonSchema ? input : appendSchemaPrompt(input, schema);
   const body = { model: profile.model, input: requestInput };
   if (profile.capabilities?.store) body.store = false;
@@ -271,6 +272,12 @@ function buildResponsesRequest({ profile, reasoning, input, schema, schemaName, 
     body.tools = [{ type: 'web_search', search_context_size: 'low' }];
     body.tool_choice = 'auto';
     body.max_tool_calls = 3;
+    if (allowedWebDomains.length) {
+      body.tools[0].filters = { allowed_domains: allowedWebDomains };
+      body.tools[0].search_context_size = 'medium';
+      body.tool_choice = 'required';
+      body.include = ['web_search_call.action.sources'];
+    }
   }
   return body;
 }
@@ -471,12 +478,17 @@ function extractWebSearchSources(response) {
       const url = String(annotation.url || annotation.uri || '').trim();
       if (!url) continue;
       const title = String(annotation.title || '').trim();
-      if (!sources.some((source) => source.url === url)) sources.push({ url, title });
+      const existing = sources.find(source => source.url === url);
+      if (!existing) sources.push({ url, title });
+      else if (!existing.title && title) existing.title = title;
     }
   };
 
   for (const item of response?.output || []) {
     addAnnotations(item?.annotations);
+    if (item?.type === 'web_search_call' && item.status === 'completed' && Array.isArray(item.action?.sources)) {
+      addAnnotations(item.action.sources.map(source => ({ ...source, type: 'url_citation' })));
+    }
     for (const part of item?.content || []) addAnnotations(part?.annotations);
   }
   for (const choice of response?.choices || []) {
