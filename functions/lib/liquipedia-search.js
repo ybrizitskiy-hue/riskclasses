@@ -115,21 +115,74 @@ function withValorantTier(source, tier, qualifier) {
   return tier ? { ...source, tierEvidence: { tier, ...(qualifier ? { kind: 'qualifier' } : {}) } } : source;
 }
 
-async function extractValorantTier(key, source, signal) {
+function statisticsTier(content, tournament) {
+  const clean = String(content || '').slice(0, 24000)
+    .replace(/\[([^\]\r\n]+)\]\([^\r\n)]*\)/g, '$1')
+    .replace(/[*_]/g, '').replace(/&nbsp;/gi, ' ');
+  const tiers = new Set();
+  for (const line of clean.split(/\r?\n/)) {
+    const cells = line.split('|').map(cell => cell.trim()).filter(Boolean);
+    for (let i = 1; i < cells.length; i += 1) {
+      if (valorantTournamentTitle(cells[i]) !== tournament) continue;
+      const tier = cells[i - 1].match(/^(?:Qualifier\s*\(\s*)?([SABCD])[-– ]Tier(?:\s*\))?$/i)?.[1];
+      if (tier) tiers.add(tier.toUpperCase() + '-Tier');
+    }
+  }
+  return tiers.size === 1 ? [...tiers][0] : null;
+}
+
+function statsPageKey(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === 'https://liquipedia.net'
+      ? decodeURIComponent(url.pathname).replace(/\/+$/, '') : null;
+  } catch {
+    return null;
+  }
+}
+
+async function searchValorantStatistics(env, competition, signal) {
+  const tournament = valorantTournamentTitle(competition);
+  const year = tournament.match(/\b20\d{2}\b/)?.[0];
+  const pages = [
+    ...(year ? ['/valorant/Statistics/' + year] : []),
+    '/valorant/Portal:Statistics/Tournament_prize_pools',
+  ];
+  let searches = 0;
+  for (const page of pages) {
+    signal?.throwIfAborted();
+    searches += 1;
+    const phrase = competition.replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
+    const result = await searchLiquipedia(env, '"' + phrase + '" site:liquipedia.net' + page, signal, 10, true);
+    const sourceUrl = 'https://liquipedia.net' + page;
+    for (const source of result.sources.filter(source => statsPageKey(source.url) === page)) {
+      const tier = statisticsTier(source.raw, tournament) || statisticsTier(source.snippet, tournament);
+      if (tier) return { tier, sourceUrl, searches };
+    }
+    if (year && page.endsWith('/' + year) && !/\bqualifiers?\b/i.test(competition)) {
+      searches += 1;
+      const text = await extractLiquipediaText(String(env.TAVILY_API_KEY).trim(), sourceUrl, phrase + ' Liquipedia Tier', signal);
+      const tier = statisticsTier(text, tournament);
+      if (tier) return { tier, sourceUrl, searches };
+    }
+  }
+  return { searches };
+}
+
+async function extractLiquipediaText(key, url, query, signal) {
   const deadline = AbortSignal.timeout(7000);
   try {
     const response = await globalThis.fetch('https://api.tavily.com/extract', {
       method: 'POST',
       redirect: 'manual',
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-      body: JSON.stringify({ urls: [source.url], extract_depth: 'advanced', format: 'markdown', query: 'Liquipedia Tier League Information' }),
+      body: JSON.stringify({ urls: [url], extract_depth: 'advanced', format: 'markdown', query }),
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
     if (!response.ok) return null;
     const body = await response.json();
     if (!Array.isArray(body?.results)) return null;
-    const exact = body.results.find(result => result?.url === source.url);
-    return valorantTier(exact?.raw_content);
+    return body.results.find(result => result?.url === url)?.raw_content || null;
   } catch {
     signal?.throwIfAborted();
     return null;
@@ -208,7 +261,11 @@ export async function collectEsportsEvidence(env, rows, signal) {
         const result = await searchLiquipedia(env, query, signal, lookup.valorant ? 10 : 5, lookup.valorant);
         if (lookup.valorant) {
           const exact = valorantTournamentSources(result.sources, lookup.competition);
-          if (exact.some(source => source.tierEvidence)) return exact;
+          if (exact.some(source => source.tierEvidence)) {
+            if (/\bqualifiers?\b/i.test(lookup.competition)) return exact;
+            titleMatches = exact;
+            break;
+          }
           if (!titleMatches.length) titleMatches = exact;
           continue;
         }
@@ -222,11 +279,22 @@ export async function collectEsportsEvidence(env, rows, signal) {
         if (exact.length) return exact;
       }
       if (titleMatches.length) {
+        const statistics = await searchValorantStatistics(env, lookup.competition, signal);
+        searches += statistics.searches;
+        const qualifier = /\bqualifier\b/.test(valorantTournamentTitle(lookup.competition));
+        if (statistics.tier) {
+          return titleMatches.map(source => {
+            const enriched = withValorantTier(source, statistics.tier, qualifier);
+            enriched.tierEvidence.sourceUrl = statistics.sourceUrl;
+            return enriched;
+          });
+        }
+        if (titleMatches.some(source => source.tierEvidence)) return titleMatches;
         searches += 1;
         const source = titleMatches[0];
-        const tier = await extractValorantTier(key, source, signal);
+        const text = await extractLiquipediaText(key, source.url, 'Liquipedia Tier League Information', signal);
+        const tier = valorantTier(text);
         if (tier) {
-          const qualifier = /\bqualifier\b/.test(valorantTournamentTitle(lookup.competition));
           return [withValorantTier(source, tier, qualifier), ...titleMatches.slice(1)];
         }
       }
