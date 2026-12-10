@@ -374,7 +374,7 @@ try {
 
   qualifierReplies = [[{ ...closedPage, content: 'Event overview without tier information.' }]];
   match = await lookup(closedTitle);
-  assertLive.equal(match.searches, 4);
+  assertLive.equal(match.searches, 6);
   assertLive.equal(match.evidence[0].sources[0].url, closedPage.url);
   assertLive.equal(match.evidence[0].sources[0].tierEvidence, undefined);
 } finally {
@@ -394,7 +394,9 @@ try {
   let repairSucceeds = true;
   globalThis.fetch = async (target, options) => {
     const body = JSON.parse(options.body);
+    if (target === 'https://api.tavily.com/extract') return Response.json({ results: [] });
     if (target === 'https://api.tavily.com/search') {
+      if (/site:liquipedia\.net\/valorant\/(?:Statistics|Portal:Statistics)/.test(body.query)) return Response.json({ results: [] });
       searches += 1;
       if (searches % 2 === 1) return Response.json({ results: [
         { url: siblingUrl, title: blenderTitle.replace('Phase 3', 'Phase 2'), content: blender + '\nLiquipedia Tier: B-Tier' },
@@ -456,6 +458,7 @@ try {
     const body = JSON.parse(options.body);
     const tierMarkup = '**Liquipedia Tier:**\n\n[A-Tier](/valorant/A-Tier_Tournaments)';
     if (target === 'https://api.tavily.com/search') {
+      if (/site:liquipedia\.net\/valorant\/(?:Statistics|Portal:Statistics)/.test(body.query)) return Response.json({ results: [] });
       searchCalls += 1;
       assertLive.equal(body.include_raw_content, 'markdown');
       return Response.json({ results: [{
@@ -464,6 +467,7 @@ try {
       }] });
     }
     assertLive.equal(target, 'https://api.tavily.com/extract');
+    if (body.urls[0].includes('/Statistics/')) return Response.json({ results: [] });
     assertLive.deepEqual(body.urls, [blenderUrl]);
     assertLive.equal(options.redirect, 'manual');
     extracts += 1;
@@ -490,6 +494,52 @@ try {
   globalThis.fetch = fetchBefore;
 }
 console.log('Exact Valorant tier recovery passed.');
+
+
+try {
+  let statsSearches = 0;
+  let aiCalls = 0;
+  const statsUrl = 'https://liquipedia.net/valorant/Statistics/2026';
+  globalThis.fetch = async (target, options) => {
+    const body = JSON.parse(options.body);
+    if (target === 'https://api.tavily.com/search') {
+      if (body.query.includes('site:liquipedia.net/valorant/Statistics/2026')) {
+        statsSearches += 1;
+        return Response.json({ results: [{
+          title: 'Statistics 2026',
+          url: statsUrl,
+          content: 'Top Valorant tournaments',
+          raw_content: '| 12 | B-Tier | [Project Blender 2026: Phase 2](/valorant/Project_Blender/2026/Phase_2) |\n'
+            + '| 13 | **A-Tier** | | [Project Blender 2026: Phase 3](/valorant/Project_Blender/2026/Phase_3) | Riot Games |',
+        }] });
+      }
+      return Response.json({ results: [{ url: blenderUrl, title: blenderTitle, content: 'Event overview with no explicit tier.' }] });
+    }
+    aiCalls += 1;
+    assertLive.ok(options.body.includes(statsUrl));
+    assertLive.ok(options.body.includes('A-Tier'));
+    return Response.json({ output_text: JSON.stringify({ rows: [{
+      inputIndex: 0, sport: 'Valorant', competition: blender, global: 'RC D',
+      daznEs: 'RC D', daznDe: 'RC D', daznUk: 'RC D', basis: 'Statistics lists the exact event as A-Tier.',
+      confidence: 'High', sources: [statsUrl], manualCheck: false, manualCheckType: 'No',
+      manualCheckReason: '', needsEscalation: false, escalationReason: '',
+    }], warnings: [] }) });
+  };
+  const response = await onRequestPost({
+    env, request: new Request('https://example.test/api/analyze', {
+      method: 'POST', body: JSON.stringify({ mode: 'text', routingMode: 'economy', text: blenderText }),
+    }),
+  });
+  assertLive.equal(response.status, 200);
+  const result = await response.json();
+  assertLive.equal(statsSearches, 1);
+  assertLive.equal(aiCalls, 1);
+  assertLive.deepEqual(result.rows[0].sources, [blenderUrl, statsUrl]);
+  assertLive.deepEqual([result.rows[0].daznEs, result.rows[0].daznDe, result.rows[0].daznUk], ['RC D', 'RC D', 'RC D']);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Valorant tier and event citation from exact statistics row passed.');
 
 const golfRules = [
   { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },
