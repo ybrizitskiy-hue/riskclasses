@@ -374,7 +374,7 @@ try {
 
   qualifierReplies = [[{ ...closedPage, content: 'Event overview without tier information.' }]];
   match = await lookup(closedTitle);
-  assertLive.equal(match.searches, 3);
+  assertLive.equal(match.searches, 4);
   assertLive.equal(match.evidence[0].sources[0].url, closedPage.url);
   assertLive.equal(match.evidence[0].sources[0].tierEvidence, undefined);
 } finally {
@@ -445,6 +445,51 @@ try {
   globalThis.fetch = fetchBefore;
 }
 console.log('Project Blender exact phase and citation retry passed.');
+
+
+try {
+  let searchCalls = 0;
+  let extracts = 0;
+  let returnRaw = true;
+  let extractedUrl = blenderUrl;
+  globalThis.fetch = async (target, options) => {
+    const body = JSON.parse(options.body);
+    const tierMarkup = '**Liquipedia Tier:**\n\n[A-Tier](/valorant/A-Tier_Tournaments)';
+    if (target === 'https://api.tavily.com/search') {
+      searchCalls += 1;
+      assertLive.equal(body.include_raw_content, 'markdown');
+      return Response.json({ results: [{
+        url: blenderUrl, title: blenderTitle, content: 'Overview, format and prize pool.',
+        ...(returnRaw ? { raw_content: 'Overview '.repeat(130) + '\n' + tierMarkup } : {}),
+      }] });
+    }
+    assertLive.equal(target, 'https://api.tavily.com/extract');
+    assertLive.deepEqual(body.urls, [blenderUrl]);
+    assertLive.equal(options.redirect, 'manual');
+    extracts += 1;
+    return Response.json({ results: [{ url: extractedUrl, raw_content: tierMarkup }] });
+  };
+  const lookup = () => collectEsportsEvidence(env, [{ sport: 'Valorant', competition: blender, inputIndex: 0 }]);
+  let result = await lookup();
+  assertLive.equal(searchCalls, 1);
+  assertLive.equal(extracts, 0);
+  assertLive.deepEqual(result.evidence[0].sources[0].tierEvidence, { tier: 'A-Tier' });
+  assertLive.equal(result.evidence[0].sources[0].raw, undefined);
+
+  returnRaw = false;
+  result = await lookup();
+  assertLive.equal(searchCalls, 4);
+  assertLive.equal(extracts, 1);
+  assertLive.deepEqual(result.evidence[0].sources[0].tierEvidence, { tier: 'A-Tier' });
+
+  extractedUrl = siblingUrl;
+  result = await lookup();
+  assertLive.equal(extracts, 2);
+  assertLive.equal(result.evidence[0].sources[0].tierEvidence, undefined);
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Exact Valorant tier recovery passed.');
 
 const golfRules = [
   { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },
