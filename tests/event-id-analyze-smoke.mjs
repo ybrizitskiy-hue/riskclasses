@@ -382,6 +382,70 @@ try {
 }
 console.log('Valorant qualifier page and tier matching passed.');
 
+
+const blender = 'Project Blender 2026: Phase 3';
+const blenderUrl = 'https://liquipedia.net/valorant/Project_Blender/2026/Phase_3';
+const siblingUrl = blenderUrl.replace('Phase_3', 'Phase_2');
+const blenderTitle = blender + ' - Liquipedia VALORANT Wiki';
+const blenderText = 'Sport\tCompetition\tCompetition ID\nValorant\t' + blender + '\tDB-34443\nFootball\tWorld Cup 3\tU-42';
+try {
+  let searches = 0;
+  let calls = 0;
+  let repairSucceeds = true;
+  globalThis.fetch = async (target, options) => {
+    const body = JSON.parse(options.body);
+    if (target === 'https://api.tavily.com/search') {
+      searches += 1;
+      if (searches % 2 === 1) return Response.json({ results: [
+        { url: siblingUrl, title: blenderTitle.replace('Phase 3', 'Phase 2'), content: blender + '\nLiquipedia Tier: B-Tier' },
+        { url: blenderUrl, title: blenderTitle, content: 'Tournament overview.' },
+      ] });
+      return Response.json({ results: [{ url: blenderUrl, title: blenderTitle, content: 'Liquipedia Tier:\nA-Tier' }] });
+    }
+    calls += 1;
+    const isRepair = calls % 2 === 0;
+    assertLive.ok(options.body.includes('"inputIndexes":[0]') || options.body.includes('\\"inputIndexes\\":[0]'));
+    assertLive.ok(options.body.includes('A-Tier'));
+    assertLive.ok(!options.body.includes(siblingUrl));
+    assertLive.equal(options.body.includes('This is a citation correction'), isRepair);
+    if (isRepair) assertLive.ok(!body.tools?.length, 'Retry must use the supplied evidence without a second web search');
+    return Response.json({ output_text: JSON.stringify({ rows: [{
+      inputIndex: 0, sport: 'Valorant', competition: blender, global: 'RC D',
+      daznEs: 'RC D', daznDe: 'RC D', daznUk: 'RC D', basis: 'Verified A-Tier.',
+      confidence: 'High', sources: [isRepair && repairSucceeds ? '[Liquipedia](' + blenderUrl + '#About)' : siblingUrl],
+      manualCheck: false, manualCheckType: 'No', manualCheckReason: '', needsEscalation: false, escalationReason: '',
+    }], warnings: [] }) });
+  };
+  const analyzeBlender = async () => {
+    const response = await onRequestPost({
+      env, request: new Request('https://example.test/api/analyze', {
+        method: 'POST', body: JSON.stringify({ mode: 'text', routingMode: 'economy', text: blenderText }),
+      }),
+    });
+    assertLive.equal(response.status, 200);
+    return response.json();
+  };
+  let result = await analyzeBlender();
+  assertLive.equal(calls, 2);
+  assertLive.equal(searches, 2);
+  assertLive.equal(result.rows[0].competitionId, 'DB-34443');
+  assertLive.deepEqual([result.rows[0].daznEs, result.rows[0].daznDe, result.rows[0].daznUk], ['RC D', 'RC D', 'RC D']);
+  assertLive.deepEqual(result.rows[0].sources, [blenderUrl]);
+  assertLive.equal(result.rows[0].manualCheck, false);
+  assertLive.equal(result.rows[1].competition, 'World Cup 3');
+  assertLive.equal(result.rows[1].daznEs, 'RC A');
+
+  repairSucceeds = false;
+  result = await analyzeBlender();
+  assertLive.equal(calls, 4);
+  assertLive.equal(result.rows[0].manualCheck, true);
+  assertLive.match(result.rows[0].daznEs, /Manual check/);
+  assertLive.deepEqual(result.rows[0].sources, [blenderUrl], 'Manual review must retain the verified event page');
+} finally {
+  globalThis.fetch = fetchBefore;
+}
+console.log('Project Blender exact phase and citation retry passed.');
+
 const golfRules = [
   { id: 'golf-major-ryder', sport: 'Golf', match: { any: ['The Masters'] }, global: 'RC A', basis: 'Golf major' },
   { id: 'golf-korn-ferry-lpga', sport: 'Golf', match: { any: ['Korn Ferry', 'LPGA'] }, global: 'RC C', basis: 'Korn Ferry / LPGA' },
