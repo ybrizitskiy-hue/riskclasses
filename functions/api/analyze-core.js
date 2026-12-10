@@ -1,4 +1,4 @@
-import { collectEsportsEvidence, isEsportsSport, usesExternalSearch } from '../lib/liquipedia-search.js';
+import { collectEsportsEvidence, collectNativeEsportsEvidence, isEsportsSport, usesExternalSearch } from '../lib/liquipedia-search.js';
 import { buildRuntimeIndex, classifyDeterministic } from '../lib/deterministic.js';
 import { collectGolfEvidence, GOLF_CATCH_ALL } from '../lib/golf-search.js';
 import { loadCurrentRulesBundle, validateRulesBundle } from '../lib/rules-bundle.js';
@@ -165,10 +165,14 @@ async function analyze(context, signal) {
   const esports = rows.filter(row => isEsportsSport(row.sport));
   const matches = new Map(rows.map(row => [row.inputIndex, classifyDeterministic(row, runtimeIndex)]));
   const golfLookups = rows.filter(row => matches.get(row.inputIndex)?.matchedRuleId === GOLF_CATCH_ALL);
-  const [{ evidence, searches }, golf] = await Promise.all([
-    collectEsportsEvidence(context.env, esports, signal),
+  const nativeEsportsSearch = profileHasWebSearch(route.primary) && !usesExternalSearch(route.primary);
+  const [{ evidence, searches, telemetry: searchTelemetry = [] }, golf] = await Promise.all([
+    nativeEsportsSearch
+      ? collectNativeEsportsEvidence({ env: context.env, config: providerConfig, profile: route.primary, rows: esports, sessionId: aiSessionId, signal })
+      : collectEsportsEvidence(context.env, esports, signal),
     collectGolfEvidence(context.env, golfLookups, signal),
   ]);
+  telemetryCalls.push(...searchTelemetry);
   const esportsIndexes = new Set(esports.map(row => row.inputIndex));
   const evidenceByIndex = new Map(evidence.flatMap(group => group.inputIndexes.map(index => [index, group.sources])));
   const finalByIndex = new Map();
